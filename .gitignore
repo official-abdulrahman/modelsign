@@ -1,0 +1,21 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+
+# Key material: never commit
+keys/*
+!keys/.gitkeep
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Model artifacts
+*.pt
+*.onnx
+*.pkl
+*.safetensors
