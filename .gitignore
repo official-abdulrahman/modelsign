@@ -19,3 +19,4 @@ keys/*
 *.onnx
 *.pkl
 *.safetensors
+.ipynb_checkpoints/
