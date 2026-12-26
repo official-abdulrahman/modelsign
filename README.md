@@ -1,21 +1,48 @@
 # modelsign
 
-Sign a machine learning model when you train it. Verify it before you load it.
+Sign a machine learning model when you publish it. Verify it before you load it.
 
-## The problem
+modelsign is a small command-line tool and Python library. It answers two
+questions about a model file: **who signed it**, and **has it changed since?**
 
-ML models are shared as plain files. Nothing in the file proves who made it,
-or that nobody changed it on the way. Some formats are worse: a Python pickle
-can run code the moment it is opened.
+## Why
 
-## What modelsign does
+Models are shared as plain files. Search a model hub for a popular model and
+you will find the same name under many publishers. The name does not prove who
+made the file, and neither does its size. Some formats, such as Python pickle,
+can even run code the moment they are opened.
 
-1. The trainer signs the model with a private key.
-2. The model travels with two small files: a manifest and a signature.
-3. The server checks everything with the public key.
-4. If anything is wrong, the model is rejected and never loaded.
+A checksum helps, but only if you trust whoever wrote it down. An attacker who
+publishes a changed model can publish a matching checksum too:
 
-## See it work
+| What the attacker does | Checksum published with the file | modelsign |
+|---|---|---|
+| Changes the model only | Caught | Caught |
+| Changes the model and updates the checksum | **Missed** | Caught |
+| Signs the changed model with their own key, using your name | **Missed** | Caught |
+
+## Example
+
+A publisher signs a model. The user has the publisher's public key.
+
+```text
+$ modelsign verify model.pkl --public-key publisher-public.pem
+  PASS  signature    signed by Noor Shop
+  PASS  fingerprint  0e10088fdecb416f matches the manifest
+ACCEPT: signed by Noor Shop with ecdsa-p256-sha256
+```
+
+An attacker changes the model, then signs it again under the same name:
+
+```text
+$ modelsign verify model.pkl --public-key publisher-public.pem
+  FAIL  signature    says Noor Shop, but not signed with this public key
+  PASS  fingerprint  5d9a792ef4012dd8 matches the manifest
+REJECT: bad signature
+  The fingerprint matches, so a checksum alone would have passed this file.
+```
+
+To see both attacks run against a real scikit-learn model:
 
 ```bash
 git clone https://github.com/official-abdulrahman/modelsign.git
@@ -25,69 +52,81 @@ pip install -e ".[dev]"
 python scripts/demo_real_model.py
 ```
 
-The demo trains a scikit-learn model, signs it, and loads it safely. Then an
-attacker swaps the file for one that runs code. Without a check, the code runs.
-Through modelsign, the file is rejected and the code never runs.
+## Install
 
-## Use it
+Python 3.11 or newer.
 
 ```bash
-modelsign keygen dev
-modelsign sign model.pkl --private-key keys/dev-private.pem --trainer "Your Name" --data-version v1
-modelsign verify model.pkl --public-key keys/dev-public.pem
+pip install git+https://github.com/official-abdulrahman/modelsign.git
 ```
 
-| Exit code | Meaning |
-|---|---|
-| 0 | Success. For `verify`: ACCEPT |
-| 1 | Failure. For `verify`: REJECT, with the reason |
-| 2 | Wrong command line |
+## Use
 
-A pipeline can stop on any code that is not 0.
+**Publisher**
 
-From Python:
+```bash
+modelsign keygen mykey
+modelsign sign model.gguf --private-key keys/mykey-private.pem \
+    --trainer "Your Name" --data-version v1
+```
+
+This writes `model.gguf.manifest.json` and `model.gguf.sig` next to the model.
+Publish all three files. Share the public key somewhere people already trust,
+such as your own website. Never share the private key.
+
+**User**
+
+```bash
+modelsign verify model.gguf --public-key mykey-public.pem
+```
+
+The exit code is 0 for ACCEPT, 1 for REJECT and 2 for a wrong command, so a
+script or pipeline can stop on failure.
+
+**Python**, for pickle models. The model is loaded only if it passes:
 
 ```python
 from modelsign.loader import load_verified
 
-model = load_verified("model.pkl", "keys/dev-public.pem")  # raises ModelRejected
+model = load_verified("model.pkl", "mykey-public.pem")  # raises ModelRejected
 ```
 
-## How the check works
+## How it works
 
-The first problem found means REJECT.
+Signing hashes the model with SHA-256, writes the hash into a small manifest
+with the publisher's name and the date, and signs the manifest with ECDSA P-256.
 
-1. Read the manifest, the signature and the public key.
-2. The manifest must be valid and complete.
-3. The algorithm must be on the allow-list.
-4. The signature must match the manifest.
-5. The file name must match the manifest.
-6. The SHA-256 of the model must match the manifest.
+Verifying runs these checks in order. The first failure means REJECT.
 
-## Design choices
+1. The manifest, signature and public key can be read.
+2. The manifest is valid and complete.
+3. The algorithm is on the allow-list.
+4. The signature matches the manifest.
+5. The file name matches the manifest.
+6. The SHA-256 of the model matches the manifest.
 
-- **SHA-256** detects any change. MD5 and SHA-1 have known collisions.
-- **ECDSA P-256** signatures prove who signed. A hash alone cannot do that.
-- **The algorithm name is signed too**, so an attacker cannot change it, and a
-  new algorithm can be added later without changing the file format.
-- **The loader checks a private copy and loads that same copy**, so the file
+Design choices:
+
+- The algorithm name is inside the signed manifest, so it cannot be swapped,
+  and a new algorithm can be added without changing the file format.
+- `load_verified` checks a private copy and loads that same copy, so the file
   cannot be swapped between the check and the load.
-- **If the verifier breaks, the answer is REJECT.**
+- If the verifier itself fails, the answer is REJECT.
 
 ## Limits
 
-- It proves who signed the model and that it did not change. It does not prove
-  the model is good or safe. A trainer can sign a bad model.
-- You must get the public key from a source you trust.
-- Anyone who steals the private key can sign as you. The key file is readable
-  only by its owner, but it is not encrypted.
-- An old model with a valid signature is still accepted.
+- It proves who signed a model and that it did not change. It does not prove
+  that the model is good or safe.
+- It only helps if the publisher signed the model, and if you got the public
+  key from a source you trust.
+- The private key file is readable only by its owner, but it is not encrypted.
+- An older model with a valid signature is still accepted.
 - One file per model. Model folders are not supported.
 
-This is a student project and has not had a security audit. For production, look
-at Sigstore and the OpenSSF model signing project.
+This is a student project and has not had a security audit. For production use,
+see [Sigstore model signing](https://github.com/sigstore/model-transparency).
 
-## Future work
+## Next
 
 - Run the verifier as a locked-down Linux service (systemd, SELinux).
 - Encrypted private keys, key IDs and protection against old versions.
@@ -98,3 +137,7 @@ at Sigstore and the OpenSSF model signing project.
 ```bash
 python -m pytest
 ```
+
+## License
+
+[MIT](LICENSE)

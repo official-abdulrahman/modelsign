@@ -19,4 +19,7 @@ keys/*
 *.onnx
 *.pkl
 *.safetensors
+*.gguf
+*.manifest.json
+*.sig
 .ipynb_checkpoints/

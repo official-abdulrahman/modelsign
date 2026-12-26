@@ -1,5 +1,5 @@
 """Sign a model, and check it before use. The checker answers ACCEPT or REJECT."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from cryptography.exceptions import UnsupportedAlgorithm
@@ -31,12 +31,33 @@ def sign_model(model_path, private_key_path, trainer, data_version,
 
 
 @dataclass
+class Check:
+    """One line of evidence behind the answer."""
+    name: str
+    passed: bool
+    detail: str
+
+
+@dataclass
 class Result:
     accepted: bool
     reason: str
+    checks: list[Check] = field(default_factory=list)
 
     def __str__(self):
         return ("ACCEPT" if self.accepted else "REJECT") + ": " + self.reason
+
+
+def _clean(text, limit=60):
+    """Manifest text may come from an attacker: keep it from controlling the terminal."""
+    return "".join(c if c.isprintable() else "?" for c in str(text))[:limit]
+
+
+def _fingerprint_check(digest, manifest):
+    if digest == manifest["sha256"]:
+        return Check("fingerprint", True, f"{digest[:16]} matches the manifest")
+    return Check("fingerprint", False,
+                 f"manifest {_clean(manifest['sha256'], 16)}, this file {digest[:16]}")
 
 
 def verify_model(model_path, public_key_path):
@@ -63,19 +84,31 @@ def verify_model(model_path, public_key_path):
         return Result(False, f"algorithm not allowed: {algorithm!r}")
 
     # 4. Did the real trainer sign these exact bytes?
+    trainer = _clean(manifest["trainer"])
     if not verify(algorithm, public_key, data, signature):
-        return Result(False, "bad signature")
+        checks = [Check("signature", False,
+                        f"says {trainer}, but not signed with this public key")]
+        # The answer is already REJECT. This only shows what a checksum would say.
+        try:
+            checks.append(_fingerprint_check(sha256_file(model_path), manifest))
+        except OSError:
+            pass
+        return Result(False, "bad signature", checks)
+    checks = [Check("signature", True, f"signed by {trainer}")]
 
     # 5. Is this note about this file?
     if manifest["model_file"] != model_path.name:
-        return Result(False, "manifest is for a different file")
+        checks.append(Check("file name", False,
+                            f"signed as {_clean(manifest['model_file'])}"))
+        return Result(False, "manifest is for a different file", checks)
 
     # 6. Does the model still give the same fingerprint?
     try:
         digest = sha256_file(model_path)
     except OSError:
-        return Result(False, "cannot read model file")
+        return Result(False, "cannot read model file", checks)
+    checks.append(_fingerprint_check(digest, manifest))
     if digest != manifest["sha256"]:
-        return Result(False, "model file has been changed")
+        return Result(False, "model file has been changed", checks)
 
-    return Result(True, f"signed by {manifest['trainer']} with {algorithm}")
+    return Result(True, f"signed by {trainer} with {algorithm}", checks)

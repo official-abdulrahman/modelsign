@@ -8,10 +8,12 @@ Exit codes (so scripts and pipelines can stop on failure):
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 from modelsign.keys import generate_keypair
+from modelsign.report import format_report
 from modelsign.verify import manifest_path_for, sig_path_for, sign_model, verify_model
 
 EXIT_OK = 0
@@ -50,11 +52,10 @@ def cmd_verify(args):
     except Exception as exc:
         print(f"REJECT: verifier error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_FAIL
-    if result.accepted:
-        print(f"ACCEPT: {result.reason}")
-        return EXIT_OK
-    print(f"REJECT: {result.reason}", file=sys.stderr)
-    return EXIT_FAIL
+    stream = sys.stdout if result.accepted else sys.stderr
+    color = stream.isatty() and "NO_COLOR" not in os.environ
+    print(format_report(result, color), file=stream)
+    return EXIT_OK if result.accepted else EXIT_FAIL
 
 
 def build_parser():

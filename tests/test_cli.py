@@ -32,8 +32,41 @@ def test_changed_model_rejected_with_reason(signed, capsys):
     model.write_bytes(model.read_bytes() + b"x")
     capsys.readouterr()
     assert run_verify(model, keys) == 1
-    err = capsys.readouterr().err.strip()
-    assert err.startswith("REJECT: ") and len(err) > len("REJECT: ")
+    err = capsys.readouterr().err
+    assert "PASS  signature" in err
+    assert "FAIL  fingerprint" in err
+    assert "REJECT: model file has been changed" in err
+    assert "checksum alone" not in err
+
+
+def test_impostor_with_own_key_rejected_even_if_fingerprint_matches(signed, capsys):
+    """The attacker changes the model and signs it again, using the same name."""
+    model, keys = signed
+    model.write_bytes(b"attacker version")
+    assert cli.main(["keygen", "impostor", "--dir", str(keys)]) == 0
+    assert cli.main([
+        "sign", str(model), "--private-key", str(keys / "impostor-private.pem"),
+        "--trainer", "Tester", "--data-version", "v1",
+    ]) == 0
+    capsys.readouterr()
+    assert run_verify(model, keys) == 1
+    err = capsys.readouterr().err
+    assert "FAIL  signature" in err
+    assert "PASS  fingerprint" in err
+    assert "a checksum alone would have passed" in err
+
+
+def test_manifest_text_cannot_control_the_terminal(signed, capsys):
+    model, keys = signed
+    assert cli.main([
+        "sign", str(model), "--private-key", str(keys / "dev-private.pem"),
+        "--trainer", "Eve\033[2J\nACCEPT", "--data-version", "v1",
+    ]) == 0
+    capsys.readouterr()
+    assert run_verify(model, keys) == 0
+    out = capsys.readouterr().out
+    assert "\033" not in out
+    assert "\nACCEPT\n" not in out
 
 
 def test_wrong_public_key_rejected(signed):
