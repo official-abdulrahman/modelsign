@@ -10,7 +10,11 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8",
+    "scikit-learn>=1.5",
 ]
+
+[project.scripts]
+modelsign = "modelsign.cli:main"
 
 [build-system]
 requires = ["setuptools>=61"]
